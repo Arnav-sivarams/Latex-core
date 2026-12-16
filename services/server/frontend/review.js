@@ -56,7 +56,7 @@ class ReviewApi {
 const api = new ReviewApi();
 const ui = Object.fromEntries([
   'reviewContext', 'liveStatus', 'assignedPapers', 'reviewFiles', 'csvExport', 'printExport',
-  'reviewTitle', 'reviewSummary', 'buildStatus', 'compileReview', 'freezeReport',
+  'reviewTitle', 'reviewSummary', 'buildStatus', 'compileReview', 'freezeReport', 'downloadReportPdf',
   'reviewEditor', 'sourceSelection', 'reviewSelection', 'previousPage', 'pageLabel', 'nextPage', 'zoomOut',
   'zoomLabel', 'zoomIn', 'pdfState', 'pdfViewport', 'pdfCanvas', 'pdfOverlay',
   'reviewPopover', 'anchorSummary', 'threadType', 'threadMessage', 'cancelAnnotation',
@@ -332,11 +332,19 @@ async function refreshPaperDetail() {
 }
 async function loadPdf(url, buildId) {
   disposePdf(); model.pdfBuildId = buildId; ui.pdfState.textContent = 'Loading current PDF…';
-  try { model.pdf = await pdfjsLib.getDocument({ url: `${url}?build=${buildId}`, withCredentials: true }).promise; model.page = 1; ui.pdfState.textContent = `Current exact build ${buildId}`; setPdfControls(true); await renderPage(); }
+  try { model.pdf = await pdfjsLib.getDocument({ url: `${url}?build=${buildId}`, withCredentials: true }).promise; model.page = 1; ui.pdfState.textContent = `Current exact build ${buildId}`; setPdfControls(true); ui.downloadReportPdf.disabled = false; await renderPage(); }
   catch (failure) { ui.pdfState.textContent = `PDF failed: ${failure.message}`; setPdfControls(false); }
 }
-function disposePdf() { if (model.renderTask) model.renderTask.cancel(); if (model.pdf) model.pdf.destroy(); model.pdf = null; model.renderTask = null; model.viewport = null; ui.pdfCanvas.width = 0; ui.pdfCanvas.height = 0; ui.pdfOverlay.replaceChildren(); }
+function disposePdf() { ui.downloadReportPdf.disabled = true; if (model.renderTask) model.renderTask.cancel(); if (model.pdf) model.pdf.destroy(); model.pdf = null; model.renderTask = null; model.viewport = null; ui.pdfCanvas.width = 0; ui.pdfCanvas.height = 0; ui.pdfOverlay.replaceChildren(); }
 function setPdfControls(enabled) { [ui.previousPage, ui.nextPage, ui.zoomOut, ui.zoomIn].forEach((node) => { node.disabled = !enabled; }); }
+// Mentors download the same current PDF Writers can, including frozen reports (view and download only).
+ui.downloadReportPdf.addEventListener('click', () => {
+  if (!model.paper || !model.pdfBuildId || !model.pdf) return;
+  const link = document.createElement('a');
+  link.href = `/api/v2/papers/${encodeURIComponent(model.paper.id)}/artifacts/pdf?build=${encodeURIComponent(model.pdfBuildId)}&download=true`;
+  link.download = ''; // the server names the file after the Team
+  document.body.append(link); link.click(); link.remove();
+});
 async function renderPage() {
   if (!model.pdf) return; if (model.renderTask) model.renderTask.cancel(); const page = await model.pdf.getPage(model.page); const viewport = page.getViewport({ scale: model.scale }); model.viewport = viewport;
   const context = ui.pdfCanvas.getContext('2d'); ui.pdfCanvas.width = Math.ceil(viewport.width); ui.pdfCanvas.height = Math.ceil(viewport.height); ui.pdfOverlay.style.width = `${viewport.width}px`; ui.pdfOverlay.style.height = `${viewport.height}px`;

@@ -938,24 +938,58 @@ fn semantic_definitions(values: &BTreeMap<String, ResolvedValue>) -> String {
     output
 }
 
-// Spaces following a TeX control word are swallowed. A control-space emits
-// one ordinary, breakable space without changing the student metadata.
 fn student_registration_spacing(source: &str) -> Result<String, FrontMatterError> {
     let code = source_spans::mask_comments(source);
+    source_spans::apply(source, registration_spacing_edits(source, &code))
+}
+
+// Spaces and one line break after a TeX control word are swallowed, so `\studentAname (\studentAregno)`
+// prints "Name(REG)" and cannot wrap. Each edit inserts one breakable control space and keeps the
+// file's line count. `\ `, `~`, `} (` and `{} (` already keep a space and are left alone; a blank line
+// (paragraph break) is never joined.
+fn registration_spacing_edits(source: &str, code: &str) -> Vec<(std::ops::Range<usize>, String)> {
     let mut edits = Vec::new();
     for slot in ['A', 'B', 'C', 'D'] {
         let name = format!("\\student{slot}name");
-        let registration = format!("(\\student{slot}regno)");
+        let registration = format!("(\\student{slot}regno");
         for (offset, _) in code.match_indices(&name) {
-            let start = offset + name.len();
-            let tail = &source[start..];
-            let trimmed = tail.trim_start_matches([' ', '\t']);
-            if trimmed.starts_with(&registration) {
-                edits.push((start..start + tail.len() - trimmed.len(), "\\ ".into()));
+            let mut start = offset + name.len();
+            let rest = &source[start..];
+            if rest.starts_with(|character: char| character.is_ascii_alphabetic()) {
+                continue;
             }
+            let grouped = if rest.starts_with("{}") {
+                start += 2;
+                true
+            } else if rest.starts_with('}') {
+                start += 1;
+                true
+            } else {
+                false
+            };
+            let tail = &source[start..];
+            let gap = tail.len() - tail.trim_start_matches([' ', '\t', '\r', '\n']).len();
+            let whitespace = &tail[..gap];
+            if !tail[gap..].starts_with(&registration)
+                || whitespace.matches('\n').count() > 1
+                || (grouped && !whitespace.is_empty())
+            {
+                continue;
+            }
+            let replacement = if whitespace.contains('\n') {
+                let newline = if whitespace.contains("\r\n") {
+                    "\r\n"
+                } else {
+                    "\n"
+                };
+                format!("\\ %{newline}")
+            } else {
+                "\\ ".to_owned()
+            };
+            edits.push((start..start + gap, replacement));
         }
     }
-    source_spans::apply(source, edits)
+    edits
 }
 
 fn render_tex(

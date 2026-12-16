@@ -58,3 +58,17 @@ test('Admin action buttons ignore repeated clicks while a request is running', (
   assert.match(admin, /function buttonAction\(label, handler, className = ''\) \{[^]*?if \(running\) return;/);
   for (const label of ['Export all institution data (Excel)', 'Export all imported data (Excel)', 'Export all Paper Teams (Excel)', 'Reset Team passwords', 'Reset passwords']) assert.ok(admin.includes(`'${label}'`), label);
 });
+
+test('each Institution Data table can be downloaded on its own in the import format', () => {
+  assert.match(admin, /async function exportInstitutionDataset\(config\)/);
+  assert.match(admin, /buttonAction\(`Download \$\{config\.label\} \(Excel\)`, \(\) => exportInstitutionDataset\(config\)\)/);
+  assert.match(admin, /async function exportInstitutionData\(\) \{[^]*?datasetSheets\(config\)/);
+});
+
+test('Mentors can download the current PDF, including frozen reports', () => {
+  const html = readFileSync(new URL('../src/review.html', import.meta.url), 'utf8');
+  const mentor = readFileSync(new URL('./review.js', import.meta.url), 'utf8');
+  assert.match(html, /id="downloadReportPdf"/);
+  assert.match(mentor, /artifacts\/pdf\?build=\$\{encodeURIComponent\(model\.pdfBuildId\)\}&download=true/);
+  assert.doesNotMatch(mentor, /downloadReportPdf\.disabled = [^;]*status/);
+});
