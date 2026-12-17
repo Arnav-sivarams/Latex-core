@@ -1239,6 +1239,81 @@ function templateTabs() {
   return tabs;
 }
 
+// PDF trace: every compiled PDF carries a hidden id (LatexCoreTrace-…) of the exact source that produced it.
+const PDF_TRACE_PATTERN = /LatexCoreTrace\s*[-(]\s*([0-9A-Fa-f]{64})/;
+function pdfLatin1(bytes) { let text = ''; for (let index = 0; index < bytes.length; index += 8192) text += String.fromCharCode(...bytes.subarray(index, index + 8192)); return text; }
+async function inflatePdfStream(bytes) {
+  try { const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate')); return new Uint8Array(await new Response(stream).arrayBuffer()); } catch (_) { return null; }
+}
+// Reads the id from the PDF information dictionary, including compressed object streams (XeLaTeX output).
+async function findPdfTraceToken(bytes) {
+  const raw = pdfLatin1(bytes); const direct = raw.match(PDF_TRACE_PATTERN); if (direct) return direct[1].toUpperCase();
+  const streamStart = /stream\r?\n/g; let match; let checked = 0;
+  while ((match = streamStart.exec(raw)) && checked < 5000) {
+    const start = match.index + match[0].length; let end = raw.indexOf('endstream', start); if (end < 0) break;
+    streamStart.lastIndex = end + 9; checked += 1;
+    while (end > start && (raw[end - 1] === '\n' || raw[end - 1] === '\r')) end -= 1;
+    const inflated = await inflatePdfStream(bytes.subarray(start, end)); if (!inflated) continue;
+    const found = pdfLatin1(inflated).match(PDF_TRACE_PATTERN); if (found) return found[1].toUpperCase();
+  }
+  return null;
+}
+function normalizePdfTraceToken(value) {
+  const match = String(value || '').replace(/\s+/g, '').match(/([0-9A-Fa-f]{64})/); return match ? match[1].toUpperCase() : null;
+}
+
+function renderPdfTrace() {
+  content.append(element('p', 'muted-note', 'Every compiled PDF carries an invisible trace id of the exact LaTeX source that produced it. Choose a PDF (or paste its LatexCoreTrace id) to see which papers and accounts used that exact source, and download that source for plagiarism or security review.'));
+  const form = element('form', 'admin-toolbar'); form.setAttribute('aria-label', 'Trace a PDF');
+  const file = document.createElement('input'); file.type = 'file'; file.accept = 'application/pdf,.pdf'; file.setAttribute('aria-label', 'PDF to trace');
+  const token = document.createElement('input'); token.type = 'search'; token.placeholder = 'LatexCoreTrace id'; token.setAttribute('aria-label', 'Trace id'); token.size = 48; token.spellcheck = false;
+  const submit = element('button', 'primary', 'Trace'); submit.type = 'submit';
+  form.append(file, token, submit); const result = element('div'); content.append(form, result);
+  const lookup = async () => {
+    const id = normalizePdfTraceToken(token.value); if (!id) throw new Error('Choose a LaTeX Core PDF or paste a 64-character trace id.');
+    token.value = id; result.replaceChildren(element('p', 'empty-copy', 'Tracing…'));
+    let record;
+    try { record = await api(`/api/admin/v2/pdf-trace/${id}`); } catch (error) {
+      if (error.status === 404) { result.replaceChildren(element('p', 'danger-box', 'No LaTeX Core source matches this trace id. The PDF was not produced here or was produced before tracing was enabled.')); return; }
+      throw error;
+    }
+    renderPdfTraceResult(result, record);
+  };
+  file.addEventListener('change', () => {
+    const chosen = file.files[0]; if (!chosen) return;
+    Promise.resolve().then(async () => {
+      const found = await findPdfTraceToken(new Uint8Array(await chosen.arrayBuffer()));
+      if (!found) { result.replaceChildren(element('p', 'danger-box', 'This PDF has no LaTeX Core trace id. It may not have been compiled here, may predate tracing, or the id was removed by re-saving or printing to PDF.')); return; }
+      token.value = found; await lookup();
+    }).catch(showError);
+  });
+  form.addEventListener('submit', (event) => { event.preventDefault(); lookup().catch(showError); });
+}
+
+function renderPdfTraceResult(host, record) {
+  const papers = new Map(); record.matches.forEach((match) => { if (!papers.has(match.workspace_id)) papers.set(match.workspace_id, match); });
+  const summary = element('div', 'admin-toolbar');
+  const download = buttonAction('Download exact source (ZIP)', async () => {
+    const response = await fetch(`/api/admin/v2/pdf-trace/${record.snapshot_id}/source.zip`, { credentials: 'same-origin' });
+    if (!response.ok) { const body = await response.json().catch(() => null); throw new Error(body?.error || 'The traced source could not be downloaded.'); }
+    downloadBlob(await response.blob(), `trace-${record.snapshot_id.slice(0, 12)}-source.zip`); announce('Downloaded the exact traced source.');
+  }, 'primary');
+  summary.append(element('span', '', `Source ${record.snapshot_id.slice(0, 12)}… first stored ${new Date(record.snapshot_created_at).toLocaleString()}`), download);
+  const nodes = [summary];
+  if (papers.size > 1) nodes.push(element('p', 'danger-box', `The same exact source was used in ${papers.size} different papers. Compare their histories below.`));
+  if (!record.matches.length) { nodes.push(element('p', 'empty-copy', 'The source exists but no compile or saved version references it.')); host.replaceChildren(...nodes); return; }
+  const wrap = element('div', 'admin-table-wrap'); const table = element('table', 'admin-table');
+  table.innerHTML = '<thead><tr><th>When</th><th>Event</th><th>Paper</th><th>Type</th><th>Account</th><th>Members</th><th>Detail</th></tr></thead>';
+  const body = document.createElement('tbody');
+  record.matches.forEach((match) => {
+    const row = document.createElement('tr');
+    row.append(element('td', '', new Date(match.at).toLocaleString()), element('td', '', match.source === 'compile' ? 'Compile' : 'Saved version'), element('td', '', match.paper_name || match.workspace_id),
+      element('td', '', [humanLabel(match.paper_kind), match.paper_status ? humanLabel(match.paper_status) : ''].filter(Boolean).join(' · ')), element('td', '', match.account_email || '—'), element('td', '', match.members || '—'), element('td', '', match.detail || ''));
+    body.append(row);
+  });
+  table.append(body); wrap.append(table); nodes.push(wrap); host.replaceChildren(...nodes);
+}
+
 async function showSection(section, options = {}) {
   setActive(section);
   content.replaceChildren(element('h1', '', section), element('p', 'empty-copy', `Loading ${section}…`));
@@ -1278,6 +1353,11 @@ async function showSection(section, options = {}) {
     if (section === 'System') {
       const [data, overview, branding] = await Promise.all([api(endpoints.System), api(endpoints.Overview), api('/api/admin/v2/branding')]);
       content.replaceChildren(element('h1', '', 'System')); renderSystem(data, overview, branding); return;
+    }
+    if (section === 'PDF Trace') {
+      content.replaceChildren(element('h1', '', 'PDF Trace'));
+      renderPdfTrace();
+      return;
     }
     if (section === 'Runtime Logs') {
       content.replaceChildren(element('h1', '', 'Runtime Logs'));

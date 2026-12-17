@@ -46,6 +46,11 @@ mod integration;
     reason = "outbox methods share the module's structured MailOutboxError contract"
 )]
 mod mail_outbox;
+#[allow(
+    clippy::missing_errors_doc,
+    reason = "PDF trace lookups share the typed V2 error contract"
+)]
+mod pdf_trace;
 mod permissions;
 #[allow(
     clippy::missing_errors_doc,
@@ -116,6 +121,7 @@ pub use mail_outbox::{
     MailOutboxSummary, MailSecretCipher, expire_credential_email_payloads,
     recover_stale_credential_email_claims,
 };
+pub use pdf_trace::{PdfTraceMatch, PdfTraceRecord};
 pub use permissions::{GroupRoles, OverrideEffect, Permission, PermissionResolver, ProjectRoles};
 pub use reviews::{
     ReviewDraftSave, ReviewPaperSummary, ReviewPdfAnchorInput, ReviewPublication,
