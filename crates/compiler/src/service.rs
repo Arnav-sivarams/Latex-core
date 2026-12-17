@@ -24,6 +24,7 @@ const MAX_ARTIFACT_FILES: usize = 4096;
 pub struct CompilerConfig {
     limits: CompileLimits,
     staging_root: Option<PathBuf>,
+    pdf_trace: bool,
 }
 impl CompilerConfig {
     #[must_use]
@@ -31,11 +32,22 @@ impl CompilerConfig {
         Self {
             limits,
             staging_root: None,
+            pdf_trace: true,
         }
     }
     #[must_use]
     pub const fn limits(&self) -> &CompileLimits {
         &self.limits
+    }
+    /// Enables or disables the hidden PDF trace stamp (enabled by default).
+    #[must_use]
+    pub fn with_pdf_trace(mut self, enabled: bool) -> Self {
+        self.pdf_trace = enabled;
+        self
+    }
+    #[must_use]
+    pub const fn pdf_trace(&self) -> bool {
+        self.pdf_trace
     }
     #[must_use]
     pub fn with_staging_root(mut self, root: PathBuf) -> Self {
@@ -175,7 +187,14 @@ impl<R: ContainerRuntime> CompilerService<R> {
                 source,
             },
         )?;
-        materialize(temporary.path(), snapshot_id, manifest, &self.blobs).await?;
+        materialize(
+            temporary.path(),
+            snapshot_id,
+            manifest,
+            &self.blobs,
+            self.config.pdf_trace(),
+        )
+        .await?;
         fs::create_dir(temporary.path().join(".latex-core-out")).map_err(|source| {
             CompilerError::Io {
                 operation: "create output directory",

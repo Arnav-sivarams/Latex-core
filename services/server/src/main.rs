@@ -19,6 +19,7 @@ mod integration_api;
     reason = "API shares mail configuration with the worker transport module"
 )]
 mod mail;
+mod pdf_trace;
 mod review_api;
 mod review_diagnostics;
 mod support;
@@ -761,6 +762,11 @@ fn router(state: AppState) -> Router {
         .route(
             "/api/admin/v2/credential-emails/{delivery_id}/retry",
             post(admin_v2_retry_credential_email),
+        )
+        .route("/api/admin/v2/pdf-trace/{token}", get(pdf_trace::lookup))
+        .route(
+            "/api/admin/v2/pdf-trace/{token}/source.zip",
+            get(pdf_trace::source),
         )
         .route("/api/v2/support", get(support::read))
         .route(

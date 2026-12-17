@@ -42,7 +42,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let compiler = CompilerService::new(
         blobs.clone(),
         runtime,
-        CompilerConfig::new(CompileLimits::development_default()).with_staging_root(staging),
+        CompilerConfig::new(CompileLimits::development_default())
+            .with_staging_root(staging)
+            .with_pdf_trace(pdf_trace_enabled()),
     )?;
     let configured_environment = TexEnvironmentId::parse(&required("TEX_ENVIRONMENT_ID")?)?;
     if compiler.environment_id() != &configured_environment {
@@ -107,6 +109,13 @@ fn verify_staging(path: &std::path::Path) -> Result<(), Box<dyn std::error::Erro
         .open(&probe)?;
     fs::remove_file(probe)?;
     Ok(())
+}
+/// `PDF_TRACE_STAMP=0` disables the hidden PDF trace stamp; it is enabled otherwise.
+fn pdf_trace_enabled() -> bool {
+    !matches!(
+        env::var("PDF_TRACE_STAMP").as_deref().map(str::trim),
+        Ok("0" | "false" | "off")
+    )
 }
 fn required(name: &str) -> Result<String, Box<dyn std::error::Error>> {
     env::var(name).map_err(|_| format!("required environment variable {name} is missing").into())

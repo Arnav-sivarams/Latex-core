@@ -10,6 +10,7 @@ pub(crate) async fn materialize(
     requested: SnapshotId,
     manifest: &WorkspaceManifestV1,
     blobs: &Arc<dyn BlobStore>,
+    pdf_trace: bool,
 ) -> Result<(), CompilerError> {
     let actual_snapshot =
         manifest
@@ -69,10 +70,16 @@ pub(crate) async fn materialize(
                 operation: "create materialized regular file",
                 source,
             })?;
-        file.write_all(&bytes).map_err(|source| CompilerError::Io {
-            operation: "write materialized file",
-            source,
-        })?;
+        let stamped = if pdf_trace && logical == manifest.main_file() {
+            crate::trace::stamp_main_source(&bytes, requested)
+        } else {
+            None
+        };
+        file.write_all(stamped.as_deref().unwrap_or(&bytes[..]))
+            .map_err(|source| CompilerError::Io {
+                operation: "write materialized file",
+                source,
+            })?;
         set_mode(&destination, 0o444)?;
     }
     Ok(())
