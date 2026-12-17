@@ -119,8 +119,8 @@ mod tests {
         let source = b"\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}\n";
         let stamped = stamp_main_source(source, snapshot()).expect("stamped");
         assert_eq!(
-            stamped.iter().filter(|b| **b == b'\n').count(),
-            source.iter().filter(|b| **b == b'\n').count()
+            String::from_utf8_lossy(&stamped).lines().count(),
+            String::from_utf8_lossy(source).lines().count()
         );
         assert!(stamped.ends_with(source));
         let text = String::from_utf8(stamped).expect("utf8");
