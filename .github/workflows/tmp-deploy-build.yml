@@ -1,0 +1,12 @@
+name: TEMP deploy build check
+on:
+  push:
+    branches: [verify/deploy-build]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: rust:1.97-bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustc +1.97.1 --version
+      - run: cargo +1.97.1 build --release -p server --bins
