@@ -838,6 +838,53 @@ mod tests {
     }
 
     #[test]
+    fn student_registration_spacing_covers_line_breaks_and_groups() {
+        for (source, expected) in [
+            (
+                "\\studentAname\n(\\studentAregno)",
+                "\\studentAname\\ %\n(\\studentAregno)",
+            ),
+            (
+                "\\studentAname \r\n  (\\studentAregno)",
+                "\\studentAname\\ %\r\n(\\studentAregno)",
+            ),
+            (
+                "\\studentAname{}(\\studentAregno)",
+                "\\studentAname{}\\ (\\studentAregno)",
+            ),
+            (
+                "\\textbf{\\studentBname}(\\studentBregno)",
+                "\\textbf{\\studentBname}\\ (\\studentBregno)",
+            ),
+            // Already spaced, paragraph breaks and other macros stay as written.
+            (
+                "{\\studentCname} (\\studentCregno)",
+                "{\\studentCname} (\\studentCregno)",
+            ),
+            (
+                "\\studentAname\n\n(\\studentAregno)",
+                "\\studentAname\n\n(\\studentAregno)",
+            ),
+            (
+                "\\studentAname~(\\studentAregno)",
+                "\\studentAname~(\\studentAregno)",
+            ),
+            (
+                "\\studentAnamex(\\studentAregno)",
+                "\\studentAnamex(\\studentAregno)",
+            ),
+        ] {
+            let spaced = super::super::student_registration_spacing(source).unwrap();
+            assert_eq!(spaced, expected, "{source:?}");
+            assert_eq!(spaced.lines().count(), source.lines().count());
+            assert_eq!(
+                super::super::student_registration_spacing(&spaced).unwrap(),
+                spaced
+            );
+        }
+    }
+
+    #[test]
     fn comments_control_symbols_and_registry() {
         let pack = fixture();
         let words = referenced(&pack.files).unwrap();

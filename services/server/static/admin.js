@@ -231,17 +231,34 @@ async function fetchAllPages(path, limit = 100, progress = () => {}) {
 function exportStamp(now = new Date()) { return now.toISOString().slice(0, 19).replace(/[:T]/g, '-'); }
 
 // One worksheet per import dataset, named and ordered exactly like the import format, so the file can be re-imported.
-async function exportInstitutionData() {
-  const sheets = []; const writers = []; const mentors = [];
-  for (const config of institutionDatasets) {
-    const items = await fetchAllPages(`/api/admin/v2/institution/data/${config.dataset}`, 100, (count, total) => announce(`Exporting ${config.label}: ${count.toLocaleString()} of ${Number(total || 0).toLocaleString()}…`));
-    const columns = targetColumns[config.dataset];
-    sheets.push({ name: config.dataset, rows: [columns, ...items.map((item) => columns.map((column) => item[column] ?? ''))] });
-    if (config.dataset === 'paper_teams') items.forEach((item) => { (item.writers || []).forEach((writer) => writers.push([item.external_team_key, writer.student_reg_no, writer.writer_order ?? '', Boolean(writer.is_leader)])); (item.mentors || []).forEach((mentor) => mentors.push([item.external_team_key, mentor.faculty_id])); });
+// Import-format worksheets for one dataset. Paper Teams also carry their Writer and Mentor sheets,
+// because a Team cannot be re-imported without them.
+async function datasetSheets(config) {
+  const items = await fetchAllPages(`/api/admin/v2/institution/data/${config.dataset}`, 100, (count, total) => announce(`Exporting ${config.label}: ${count.toLocaleString()} of ${Number(total || 0).toLocaleString()}…`));
+  const columns = targetColumns[config.dataset];
+  const sheets = [{ name: config.dataset, rows: [columns, ...items.map((item) => columns.map((column) => item[column] ?? ''))] }];
+  if (config.dataset === 'paper_teams') {
+    const writers = []; const mentors = [];
+    items.forEach((item) => { (item.writers || []).forEach((writer) => writers.push([item.external_team_key, writer.student_reg_no, writer.writer_order ?? '', Boolean(writer.is_leader)])); (item.mentors || []).forEach((mentor) => mentors.push([item.external_team_key, mentor.faculty_id])); });
+    sheets.push({ name: 'paper_team_writers', rows: [targetColumns.paper_team_writers, ...writers] }, { name: 'paper_team_mentors', rows: [targetColumns.paper_team_mentors, ...mentors] });
   }
-  sheets.push({ name: 'paper_team_writers', rows: [targetColumns.paper_team_writers, ...writers] }, { name: 'paper_team_mentors', rows: [targetColumns.paper_team_mentors, ...mentors] });
-  downloadBlob(new Blob([xlsxBytes(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `latex-core-institution-data-${exportStamp()}.xlsx`);
-  announce(`Institution data exported: ${sheets.reduce((sum, sheet) => sum + sheet.rows.length - 1, 0).toLocaleString()} records in ${sheets.length} sheets.`);
+  return sheets;
+}
+
+function downloadWorkbook(sheets, filename, label) {
+  downloadBlob(new Blob([xlsxBytes(sheets)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename);
+  announce(`${label} exported: ${sheets.reduce((sum, sheet) => sum + sheet.rows.length - 1, 0).toLocaleString()} records in ${sheets.length} sheet${sheets.length === 1 ? '' : 's'}.`);
+}
+
+async function exportInstitutionData() {
+  const sheets = [];
+  for (const config of institutionDatasets) sheets.push(...await datasetSheets(config));
+  downloadWorkbook(sheets, `latex-core-institution-data-${exportStamp()}.xlsx`, 'Institution data');
+}
+
+// One table on its own, still in the import format.
+async function exportInstitutionDataset(config) {
+  downloadWorkbook(await datasetSheets(config), `latex-core-${config.dataset.replaceAll('_', '-')}-${exportStamp()}.xlsx`, config.label);
 }
 
 async function exportPaperTeams() {
@@ -1125,7 +1142,7 @@ async function renderIdentityLinkManager(host) {
 
 async function renderInstitutionData(options = {}) {
   let active = institutionDatasets.find((config) => config.label === options.tab) || institutionDatasets[0]; const tabsHost = element('div', 'admin-tabs'); const host = element('div'); institutionDatasets.forEach((config) => tabsHost.append(buttonAction(config.label, () => load(config)))); const identities = element('details', 'admin-section'); identities.append(element('summary', '', 'Identity Links')); const identityHost = element('div'); identities.append(identityHost); let identitiesLoaded = false; identities.addEventListener('toggle', () => { if (identities.open && !identitiesLoaded) { identitiesLoaded = true; renderIdentityLinkManager(identityHost).catch(showError); } }); const exportAll = buttonAction('Export all institution data (Excel)', exportInstitutionData, 'primary'); exportAll.title = 'Download every dataset as one import-compatible workbook'; const exportBar = element('div', 'admin-toolbar'); exportBar.append(exportAll); content.append(element('p', 'muted-note', 'Search stays server-side. Add, Edit, and Delete use the same validation and dependency rules as file imports.'), exportBar, tabsHost, host, identities);
-  const load = async (config = active) => { active = config; [...tabsHost.children].forEach((button) => button.setAttribute('aria-current', button.textContent === config.label ? 'page' : 'false')); const state = { page: 1, limit: 50, search: '', programme_code: '', department_id: '', link_status: '' }; const filterFields = [{ name: 'search', label: `Search ${config.label}` }, ...(config.dataset === 'students' ? [{ name: 'programme_code', label: 'Programme' }] : []), ...(config.dataset === 'faculty' ? [{ name: 'department_id', label: 'Department UUID' }] : []), ...(['students', 'faculty'].includes(config.dataset) ? [{ name: 'link_status', label: 'Link status', type: 'select', options: ['LINKED', 'UNLINKED', 'AMBIGUOUS', 'ROLE_INCOMPATIBLE'].map((value) => [value]) }] : [])]; const filters = filterForm(filterFields, (values) => { Object.assign(state, values, { page: 1 }); pageLoad(); }); const add = buttonAction(`+ Add ${config.label.replace(/s$/, '')}`, () => manualInstitutionRecord(config, 'ADD', {}, pageLoad), 'primary'); const pageHost = element('div'); host.replaceChildren(element('div', 'admin-toolbar'), filters, pageHost); host.firstChild.append(add);
+  const load = async (config = active) => { active = config; [...tabsHost.children].forEach((button) => button.setAttribute('aria-current', button.textContent === config.label ? 'page' : 'false')); const state = { page: 1, limit: 50, search: '', programme_code: '', department_id: '', link_status: '' }; const filterFields = [{ name: 'search', label: `Search ${config.label}` }, ...(config.dataset === 'students' ? [{ name: 'programme_code', label: 'Programme' }] : []), ...(config.dataset === 'faculty' ? [{ name: 'department_id', label: 'Department UUID' }] : []), ...(['students', 'faculty'].includes(config.dataset) ? [{ name: 'link_status', label: 'Link status', type: 'select', options: ['LINKED', 'UNLINKED', 'AMBIGUOUS', 'ROLE_INCOMPATIBLE'].map((value) => [value]) }] : [])]; const filters = filterForm(filterFields, (values) => { Object.assign(state, values, { page: 1 }); pageLoad(); }); const add = buttonAction(`+ Add ${config.label.replace(/s$/, '')}`, () => manualInstitutionRecord(config, 'ADD', {}, pageLoad), 'primary'); const download = buttonAction(`Download ${config.label} (Excel)`, () => exportInstitutionDataset(config)); download.title = `All ${config.label.toLowerCase()} records, in the import format`; const pageHost = element('div'); host.replaceChildren(element('div', 'admin-toolbar'), filters, pageHost); host.firstChild.append(add, download);
     const pageLoad = async (page = state.page) => { state.page = page; const data = await api(`/api/admin/v2/institution/data/${config.dataset}?${queryString(state)}`); if (!data.items.length) { pageHost.replaceChildren(element('p', 'empty-copy', `No ${config.label.toLowerCase()} records.`), pager(data, pageLoad)); return; } const wrap = element('div', 'admin-table-wrap'); const table = element('table', 'admin-table'); table.innerHTML = `<thead><tr>${config.columns.map((field) => `<th>${humanLabel(field).replace(/\bId\b/g, 'ID')}</th>`).join('')}<th>Actions</th></tr></thead>`; const body = document.createElement('tbody'); data.items.forEach((item) => { const row = document.createElement('tr'); config.columns.forEach((field) => { let value = item[field]; if (field === 'materialized_paper_team_id') value = value ? `Materialized → ${value}` : 'Not materialized'; row.append(element('td', '', value ?? '—')); }); const actions = element('td'); actions.append(buttonAction('Edit', () => manualInstitutionRecord(config, 'EDIT', item, pageLoad)), buttonAction('Delete', () => manualInstitutionRecord(config, 'DELETE', item, pageLoad), 'danger')); if (config.dataset === 'paper_teams') { const writerConfig = { label: 'Paper Team Writers', dataset: 'paper_team_writers', keys: ['external_team_key', 'student_reg_no'], fields: ['external_team_key', 'student_reg_no', 'writer_order', 'is_leader'] }; const mentorConfig = { label: 'Paper Team Mentors', dataset: 'paper_team_mentors', keys: ['external_team_key', 'faculty_id'], fields: ['external_team_key', 'faculty_id'] }; const assignment = element('details'); const writerList = element('div'); (item.writers || []).forEach((writer) => { const entry = element('p', '', `${writer.writer_order}. ${writer.student_reg_no}${writer.is_leader ? ' (Leader)' : ''} `); const values = { external_team_key: item.external_team_key, ...writer }; entry.append(buttonAction('Edit', () => manualInstitutionRecord(writerConfig, 'EDIT', values, pageLoad)), buttonAction('Remove', () => manualInstitutionRecord(writerConfig, 'DELETE', values, pageLoad), 'danger')); writerList.append(entry); }); const mentorList = element('div'); (item.mentors || []).forEach((mentor) => { const entry = element('p', '', `${mentor.faculty_id} `); const values = { external_team_key: item.external_team_key, ...mentor }; entry.append(buttonAction('Remove', () => manualInstitutionRecord(mentorConfig, 'DELETE', values, pageLoad), 'danger')); mentorList.append(entry); }); assignment.append(element('summary', '', 'Writers and Mentors'), writerList, mentorList, buttonAction('Add Writer', () => manualInstitutionRecord(writerConfig, 'ADD', { external_team_key: item.external_team_key }, pageLoad)), buttonAction('Add Mentor', () => manualInstitutionRecord(mentorConfig, 'ADD', { external_team_key: item.external_team_key }, pageLoad))); actions.prepend(assignment); } row.append(actions); body.append(row); }); table.append(body); wrap.append(table); pageHost.replaceChildren(wrap, pager(data, pageLoad)); };
     await pageLoad(); };
   await load(active);
